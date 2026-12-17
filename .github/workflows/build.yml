@@ -14,27 +14,37 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Find the project (uses RSPlayer.zip if it is in the repo)
+      - name: Find the newest project (zips in repo + loose files)
         run: |
           set -e
-          if [ -f RSPlayer.zip ]; then
-            echo "Found RSPlayer.zip, extracting it"
-            rm -rf _rsbuild && mkdir _rsbuild
-            unzip -q RSPlayer.zip -d _rsbuild
-            G=$(find _rsbuild -name gradlew | head -1)
-          else
-            echo "No RSPlayer.zip, using the project files in the repo"
-            G=$(find . -name gradlew -not -path './_rsbuild/*' | head -1)
+          rm -rf _rsbuild && mkdir _rsbuild
+          BEST=""; BESTVC=-1
+          echo "---- candidates ----"
+          i=0
+          for Z in *.zip; do
+            [ -f "$Z" ] || continue
+            i=$((i+1)); D="_rsbuild/z$i"; mkdir -p "$D"
+            unzip -q -o "$Z" -d "$D" || { echo "$Z : cannot unzip"; continue; }
+            G=$(find "$D" -name gradlew | head -1)
+            if [ -z "$G" ]; then echo "$Z : NO gradlew inside (skipped)"; continue; fi
+            P=$(cd "$(dirname "$G")" && pwd)
+            VC=$(grep -m1 versionCode "$P/app/build.gradle.kts" 2>/dev/null | sed 's/[^0-9]//g')
+            VN=$(grep -m1 versionName "$P/app/build.gradle.kts" 2>/dev/null | sed 's/.*"\(.*\)".*/\1/')
+            echo "$Z : versionName=$VN versionCode=$VC"
+            if [ -n "$VC" ] && [ "$VC" -gt "$BESTVC" ]; then BEST="$P"; BESTVC="$VC"; fi
+          done
+          if [ -f gradlew ] && [ -f app/build.gradle.kts ]; then
+            VC=$(grep -m1 versionCode app/build.gradle.kts | sed 's/[^0-9]//g')
+            VN=$(grep -m1 versionName app/build.gradle.kts | sed 's/.*"\(.*\)".*/\1/')
+            echo "(loose files in repo root) : versionName=$VN versionCode=$VC"
+            if [ -n "$VC" ] && [ "$VC" -gt "$BESTVC" ]; then BEST="$(pwd)"; BESTVC="$VC"; fi
           fi
-          [ -n "$G" ] || { echo "ERROR: no gradlew found"; exit 1; }
-          PROJ=$(cd "$(dirname "$G")" && pwd)
-          VN=$(grep -m1 versionName "$PROJ/app/build.gradle.kts" | sed 's/.*"\(.*\)".*/\1/')
-          VC=$(grep -m1 versionCode "$PROJ/app/build.gradle.kts" | sed 's/[^0-9]//g')
-          echo "PROJ=$PROJ" >> "$GITHUB_ENV"
+          [ -n "$BEST" ] || { echo "ERROR: no project with gradlew found in any zip or in the repo"; exit 1; }
+          VN=$(grep -m1 versionName "$BEST/app/build.gradle.kts" | sed 's/.*"\(.*\)".*/\1/')
+          echo "PROJ=$BEST" >> "$GITHUB_ENV"
           echo "VN=$VN" >> "$GITHUB_ENV"
           echo "=============================================="
-          echo " BUILDING RS Player versionName=$VN versionCode=$VC"
-          echo " project folder: $PROJ"
+          echo " BUILDING RS Player versionName=$VN versionCode=$BESTVC"
           echo "=============================================="
 
       - name: Set up JDK 17
@@ -64,4 +74,3 @@ jobs:
           name: RSPlayer-${{ env.VN }}-apk
           path: ${{ env.PROJ }}/RSPlayer-${{ env.VN }}.apk
           if-no-files-found: error
-          
